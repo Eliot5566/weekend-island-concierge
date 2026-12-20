@@ -89,3 +89,14 @@ python smoke_live.py   # live weather/FX APIs, mocked LLM
 
 Weekend Island — Taiwan + Japan weekend guides: https://www.weekendisland.com/
 Built for Merry Shipmas (NERDCONF) — Fetch.ai ASI:One challenge.
+
+## Sample conversation (no login needed to preview)
+
+**You:** 這週末去大阪兩天一夜，預算換10000台幣，幫我排行程
+
+**Weekend Island Concierge:** 大阪兩天一夜｜建議 12/21–12/22。12/20 降雨 100% 避開，12/21 陰天 4–12°C 排室內，12/22 晴朗 3–13°C 排戶外。預算 NT$10,000 ≈ ¥48,849（即時匯率 1 台幣 ≈ 4.88 日圓）。
+Day 1 難波—心齋橋—道頓堀：09:00 黑門市場早餐（停留 60 分）→ 步行 10 分心齋橋筋 → 道頓堀拉麵午餐 → 法善寺橫丁 → 串炸晚餐 → 川畔夜景。
+Day 2 大阪城—梅田：09:00 大阪城公園（停留 120 分）→ 京橋午餐 → 藍天大廈 → 梅田食道街晚餐 → 前往關西機場。
+📍 即時資訊：大阪現在 7°C 毛毛雨；12-21 4–12°C 陰天降雨 51%；12-22 3–13°C 晴朗降雨 2%。更多週末攻略：https://www.weekendisland.com/
+
+Try it live: Agentverse @weekend-island (Chat with Agent) or ASI:One @weekend-island.
