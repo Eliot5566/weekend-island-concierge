@@ -1,0 +1,4 @@
+uagents==0.25.5
+openai==3.74.1
+python-dotenv==1.2.4
+requests==2.34.2
