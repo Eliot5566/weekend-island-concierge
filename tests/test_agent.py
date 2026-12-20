@@ -207,3 +207,28 @@ def test_handler_survives_compose_failure(monkeypatch):
     assert isinstance(ctx.sent[0][1], ChatAcknowledgement)
     reply = agent_mod.extract_text(ctx.sent[1][1])
     assert "weekendisland.com" in reply
+
+
+# --- reviewer-reported bugs 2026-12-20: weekday labels + currency mixing ------
+
+def test_weather_weekday_labels_computed():
+    # 2026-12-20 is a Sunday; 12-21 Mon, 12-22 Tue, 12-23 Wed.
+    out = tools.fetch_weather("osaka", "zh", http_get=fake_http_get)
+    assert "2026-12-20（週日）" in out
+    assert "2026-12-21（週一）" in out
+    out_en = tools.fetch_weather("osaka", "en", http_get=fake_http_get)
+    assert "2026-12-20 (Sun)" in out_en
+
+
+def test_date_context_coming_weekend():
+    from datetime import datetime, timezone
+    # Sunday 2026-12-20 19:50 Taipei = 11:50 UTC.
+    ctx = agent_mod.date_context(datetime(2026, 12, 20, 11, 50, tzinfo=timezone.utc))
+    assert "2026-12-20 (Sunday)" in ctx
+    assert "Coming Saturday: 2026-12-26" in ctx
+    assert "Coming Sunday: 2026-12-27" in ctx
+
+
+def test_prompt_currency_and_date_rules():
+    assert "never mix NT$ and ¥" in agent_mod.SYSTEM_PROMPT
+    assert "never guess a weekday" in agent_mod.SYSTEM_PROMPT

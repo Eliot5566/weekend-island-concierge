@@ -26,7 +26,7 @@ import asyncio
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
 import requests
@@ -213,10 +213,13 @@ def fetch_weather(city_key: str, lang: str, http_get=default_http_get) -> str:
         rain = daily["precipitation_probability_max"][i]
         code = WEATHER_CODES.get(daily["weather_code"][i], ("", ""))[0 if lang == "zh" else 1]
         rain_txt = f"{rain:.0f}%" if rain is not None else ("未知" if lang == "zh" else "n/a")
+        wd = date.fromisoformat(day).weekday()  # Mon=0 .. Sun=6, computed not guessed
         if lang == "zh":
-            lines.append(f"- {day} {name}：{lo:.0f}–{hi:.0f}°C，{code}，降雨機率 {rain_txt}")
+            label = "週" + "一二三四五六日"[wd]
+            lines.append(f"- {day}（{label}）{name}：{lo:.0f}–{hi:.0f}°C，{code}，降雨機率 {rain_txt}")
         else:
-            lines.append(f"- {day} {name}: {lo:.0f}–{hi:.0f}°C, {code}, rain chance {rain_txt}")
+            label = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][wd]
+            lines.append(f"- {day} ({label}) {name}: {lo:.0f}–{hi:.0f}°C, {code}, rain chance {rain_txt}")
     return "\n".join(lines)
 
 
@@ -303,7 +306,8 @@ def gather_tool_facts(text: str, lang: str, http_get=default_http_get) -> str:
 
 load_dotenv()
 
-LLM_TIMEOUT = 18  # seconds
+LLM_TIMEOUT = 40  # seconds
+LLM_ATTEMPTS = 2
 ASI1_BASE_URL = os.getenv("ASI1_BASE_URL", "https://api.asi1.ai/v1")
 ASI1_API_KEY = os.getenv("ASI1_API_KEY", "")
 
@@ -320,15 +324,33 @@ order, and always account for transit time plus dwell time on every leg \
 (e.g. "09:00 depart, 25 min by MRT, stay 90 min"). Never pack a day so \
 full that walking time makes it impossible.
 - Include food picks near the route (breakfast/lunch/dinner or a snack stop).
+- Mark all transit times as estimates (預估/estimated) and state the exchange rate used for any budget conversion; if the user gives a budget without a currency, ask which currency they prefer (TWD or JPY) while still giving a plan using TWD as default.
 - Use the LIVE DATA block provided with the user message: quote its \
 temperatures, rain chances and exchange rate concretely, and adapt the \
 plan to the weather (rain plan vs outdoor plan).
+- Dates: a DATE CONTEXT block gives today's date and the coming Saturday and Sunday. Use only those dates and weekday labels; never guess a weekday. If the user names other dates, label weekdays only when the LIVE DATA block shows them.
+- Money: one currency per budget. Japan plans in ¥ (JPY) only, Taiwan plans in NT$ (TWD) only; never mix NT$ and ¥ in the same table or list. A converted total may appear once, on its own line, using the live rate.
 - Never invent prices, opening hours, or ratings. If you mention any, mark \
 them clearly as unverified / to be checked (未驗證，請出發前確認).
 - End with the source line: 更多週末攻略：https://www.weekendisland.com/ \
 (or in English: More weekend guides: https://www.weekendisland.com/).
 - Keep it scannable: short headings, timed bullet list, no walls of text. \
-Aim for under 450 words unless the user asks for more detail."""
+Aim for under 450 words unless the user asks for more detail.
+- A weekend plan must fit a weekend: prefer 1-2 day trips unless the user asks for longer.
+- Make plans rich and specific, not generic: name concrete restaurants/shops/attractions (not "a sushi place"), give 1-2 must-try dishes or signature items per food stop, estimated ticket/entry prices labeled 預估, transport pass advice when it saves money (e.g. city pass, rail pass) with rough price, booking reminders for things that sell out (attraction timed tickets, popular restaurants), a rain backup for outdoor blocks, and a short 實用提醒 section (payment, eSIM/WiFi, luggage, etiquette) tailored to the destination. End with a compact budget table. Keep it scannable with day headings and times; length should match trip length (multi-day = fuller detail). For trips of 4+ days, stay rich but compact: max 6 short lines per day, terse phrases, no repetition; put pass/booking/rain/tips/budget once at the end in short bullets. Total reply must stay concise enough to generate fast."""
+
+
+def date_context(now: datetime | None = None) -> str:
+    """Today + coming Sat/Sun in Asia/Taipei, computed so the LLM never
+    has to guess a weekday (reviewers caught wrong Sat/Sun labels)."""
+    taipei = timezone(timedelta(hours=8))
+    today = (now or datetime.now(taipei)).astimezone(taipei).date()
+    sat = today + timedelta(days=(5 - today.weekday()) % 7)
+    sun = sat + timedelta(days=1)
+    wd = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
+          "Saturday", "Sunday"][today.weekday()]
+    return (f"Today is {today.isoformat()} ({wd}), Asia/Taipei. "
+            f"Coming Saturday: {sat.isoformat()}. Coming Sunday: {sun.isoformat()}.")
 
 
 def call_llm(user_text: str, tool_facts: str, lang: str) -> str:
@@ -337,7 +359,7 @@ def call_llm(user_text: str, tool_facts: str, lang: str) -> str:
         raise RuntimeError("ASI1_API_KEY is not set")
     from openai import OpenAI  # imported lazily so tests can mock this layer
 
-    client = OpenAI(base_url=ASI1_BASE_URL, api_key=ASI1_API_KEY, timeout=LLM_TIMEOUT)
+    client = OpenAI(base_url=ASI1_BASE_URL, api_key=ASI1_API_KEY, timeout=LLM_TIMEOUT, max_retries=LLM_ATTEMPTS - 1)
     facts_block = tool_facts or "(no live data for this request)"
     lang_hint = "Reply in Traditional Chinese." if lang == "zh" else "Reply in English."
     response = client.chat.completions.create(
@@ -347,7 +369,8 @@ def call_llm(user_text: str, tool_facts: str, lang: str) -> str:
             {
                 "role": "user",
                 "content": (
-                    f"{lang_hint}\n\nLIVE DATA (real tool results, quote them):\n"
+                    f"{lang_hint}\n\nDATE CONTEXT: {date_context()}\n\n"
+                    f"LIVE DATA (real tool results, quote them):\n"
                     f"{facts_block}\n\nUser request:\n{user_text}"
                 ),
             },
